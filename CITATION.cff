@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: If you use this software, please cite it as below.
 title: "x402-rebooker"
-abstract: "The cancel-worse-book-better move, automated: scans real inventory (Amadeus/RIDB) against your current booking, returns an actionable improvement report"
+abstract: "x402-rebooker is a TypeScript Express service that compares a flight, hotel or campsite booking you hold against current inventory and returns a signed rebook-or-hold report, paid per scan in USDC over x402 on Base or Solana."
 license: Apache-2.0
 repository-code: "https://github.com/nirholas/x402-rebooker"
 url: "https://three.ws"

@@ -1,7 +1,7 @@
 {
   "name": "x402-rebooker",
   "version": "0.1.0",
-  "description": "The cancel-worse-book-better move, automated — scans real inventory (Amadeus/RIDB) against your current booking, returns an actionable improvement report",
+  "description": "x402-rebooker is a TypeScript Express service that compares a flight, hotel or campsite booking you hold against current inventory and returns a signed rebook-or-hold report, paid per scan in USDC over x402 on Base or Solana.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "nirholas <nichxbt@gmail.com>",
@@ -16,18 +16,20 @@
   },
   "keywords": [
     "x402",
-    "micropayments",
+    "http-402",
     "usdc",
-    "solana",
     "base",
+    "solana",
     "ai-agents",
     "agentic-commerce",
-    "http-402",
+    "micropayments",
     "travel",
+    "rebooking",
+    "price-drop",
     "amadeus",
     "ridb",
-    "rebooking",
-    "price-drop"
+    "express",
+    "typescript"
   ],
   "main": "dist/server.js",
   "scripts": {
