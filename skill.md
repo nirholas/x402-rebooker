@@ -93,7 +93,7 @@ Response 200:
     "algorithm": "HMAC-SHA256",
     "canonicalization": "sorted-json"
   },
-  "payment": { "success": true, "rail": "solana", "network": "solana", "transaction": "5xY…", "amount": "10000", "asset": "USDC" }
+  "payment": { "success": true, "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "facilitator": "https://x402.org/facilitator", "transaction": null, "payer": "7hF…", "amount": "10000", "asset": "USDC" }
 }
 ```
 
@@ -115,14 +115,16 @@ Body `{payload, signature}` → `{valid: true|false}` for any report this server
 
 ## Payment — dual rail
 
-Protocol: **x402** (HTTP 402). Asset: **USDC** on both rails. A 402 response carries an `accepts` array with two entries; send `X-PAYMENT` for whichever you can pay.
+Protocol: **x402** (HTTP 402). Asset: **USDC** on both rails. x402 v2. A 402 response carries an `accepts` array with two entries (CAIP-2 networks) in the `PAYMENT-REQUIRED` header and the body; send `PAYMENT-SIGNATURE` for whichever you can pay.
 
-| Rail | `network` | Asset address | payTo | Facilitator |
-|---|---|---|---|---|
-| EVM | `base-sepolia` (`base` via `NETWORK`) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` | `https://x402.org/facilitator` |
-| Solana | `solana` (`solana-devnet` via `SOLANA_NETWORK`) | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` | `https://facilitator.payai.network` |
+| Rail | `network` (CAIP-2, default) | Asset address | payTo |
+|---|---|---|---|
+| EVM | `eip155:84532` Base Sepolia (`eip155:8453` Base via `NETWORK=base`) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (Base mainnet: `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`) | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
+| Solana | `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` Devnet (mainnet `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` when `NETWORK=base`) | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` (mainnet: `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`) | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
 
-Flow: request → `402` with `accepts[]` → pick your rail → sign the USDC authorization (EIP-3009 on Base, fee-sponsored SPL `transferChecked` on Solana; `extra.feePayer` sponsors the SOL fee so you need no SOL) → retry with `X-PAYMENT` → `200` with the report in-body plus an `X-PAYMENT-RESPONSE` header, echoed in the body as `payment`.
+One facilitator settles both rails: `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet (`FACILITATOR_URL` overrides).
+
+Flow (x402 v2): request → `402` with `PaymentRequired` in the `PAYMENT-REQUIRED` header (and the body) → pick your rail from `accepts[]` → sign the USDC authorization (EIP-3009 on Base; SPL `transferChecked` on Solana, whose fee payer is the facilitator's `extra.feePayer`, so you need no SOL) → retry with `PAYMENT-SIGNATURE` → the server verifies, runs the scan, and settles only if it answered below 400 → `200` with the report in-body plus a `PAYMENT-RESPONSE` header (the facilitator's `SettleResponse`: `success`, `transaction`, `network`, `payer`). The body's `payment` names the rail, network, payer and amount; its `transaction` is `null` because settlement happens after the body is built.
 
 ## Data sources
 
@@ -140,10 +142,11 @@ A live lookup that fails degrades to fixtures with a `notes` entry rather than f
 
 | Status | Meaning |
 |---|---|
-| 400 | Invalid body — response names the missing field and includes a worked example |
-| 402 | Payment required, or the payment failed verification/settlement. Body carries the dual-rail `accepts[]` |
+| 400 | Invalid body — response names the missing field and includes a worked example. Not charged: the payment settles only after a successful scan |
+| 402 | Payment required, or the payment failed verification/settlement. Carries the dual-rail `accepts[]` in `PAYMENT-REQUIRED` and the body; nothing was charged |
 | 500 | `scan_failed`, or `no_payment_rail` when neither rail is configured |
-| 502 | `facilitator_unreachable` / `settlement_error` — the rail's facilitator failed; nothing was charged |
+| 502 | `facilitator_unreachable`: the facilitator could not verify the payment; nothing was charged |
+| 503 | `facilitator_unavailable`: the facilitator's `/supported` list could not be read, so no 402 could be built |
 
 Machine-readable manifest (lists both rails per resource): `{BASE_URL}/.well-known/x402`
 

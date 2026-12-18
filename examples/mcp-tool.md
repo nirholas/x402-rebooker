@@ -1,8 +1,8 @@
 # Expose x402-rebooker as an MCP tool for Claude
 
-[MCP](https://modelcontextprotocol.io) lets Claude call your services as tools. This implementation wraps `x402-fetch`, so every call pays its own way with USDC.
+[MCP](https://modelcontextprotocol.io) lets Claude call your services as tools. This implementation wraps the official x402 v2 client, `@x402/fetch`, so every call pays its own way with USDC.
 
-The service is **dual rail** — its 402 challenges accept USDC on Base *and* USDC on Solana. `x402-fetch` pays the Base rail; to pay from a Solana wallet instead, swap the fetch wrapper for an x402 Solana client (see [`docs/agents.md`](../docs/agents.md#solana-rail)). Everything below is otherwise identical.
+The service is **dual rail** — its 402 challenges accept USDC on Base *and* USDC on Solana. The client below registers the EVM scheme and pays the Base rail; to pay from a Solana wallet instead, register `ExactSvmScheme` from `@x402/svm/exact/client` for `solana:*` (see [`docs/agents.md`](../docs/agents.md#solana-rail)). Everything below is otherwise identical.
 
 ## The server
 
@@ -10,15 +10,25 @@ The service is **dual rail** — its 402 challenges accept USDC on Base *and* US
 // rebooker-mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { wrapFetchWithPayment } from "x402-fetch";
+import { x402Client, wrapFetchWithPayment } from "@x402/fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 
 const BASE = process.env.REBOOKER_URL ?? "http://localhost:4043";
-const payFetch = wrapFetchWithPayment(
-  fetch,
-  privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`),
+const MAX_PER_CALL = 50_000n; // 0.05 USDC in atomic units; a scan costs 10000
+
+const client = new x402Client().register(
+  "eip155:*",
+  new ExactEvmScheme(privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`)),
 );
+// Spend cap: v2 receipts carry no amount, so check the requirement before signing.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) =>
+  BigInt(selectedRequirements.amount) > MAX_PER_CALL
+    ? { abort: true, reason: `price ${selectedRequirements.amount} is over the per-call cap` }
+    : undefined,
+);
+const payFetch = wrapFetchWithPayment(fetch, client);
 
 const server = new McpServer({ name: "x402-rebooker", version: "0.1.0" });
 
@@ -78,7 +88,7 @@ await server.connect(new StdioServerTransport());
 ```
 
 ```bash
-npm install @modelcontextprotocol/sdk x402-fetch viem zod tsx
+npm install @modelcontextprotocol/sdk @x402/fetch @x402/evm viem zod tsx
 ```
 
 ## Wire it into Claude Desktop
@@ -100,7 +110,7 @@ npm install @modelcontextprotocol/sdk x402-fetch viem zod tsx
 }
 ```
 
-Give the wallet a small, capped balance — every `scan_booking` call spends real (testnet) USDC. The tool result includes `payment.rail` and `payment.transaction`, so the agent can report exactly what it spent and on which chain.
+Give the wallet a small, capped balance — every `scan_booking` call spends real (testnet) USDC. The tool result includes `payment.rail`, `payment.network` and `payment.amount`, so the agent can report exactly what it spent and on which chain (the settlement transaction is in the `PAYMENT-RESPONSE` header). A rejected body (400) is not charged.
 
 ## Prompting notes
 

@@ -13,15 +13,16 @@ TypeScript Express service with one x402-paywalled route, `POST /scan`, that com
 ## Layout
 
 - `src/server.ts`: Express app: `paywall(PRICES)` then `POST /scan` (validates the body, runs `scan`), `GET /sources`, `POST /verify`, `GET /healthz`, `/.well-known/x402`, `/skill.md`, static `public/`. Port 4043.
-- `src/payments.ts`: Dual-rail x402 paywall middleware, copied from the x402 Suite template. Builds `accepts`, verifies, then settles BEFORE the route handler runs.
+- `src/payments.ts`: Dual-rail x402 v2 paywall middleware, copied from the x402 Suite template. Builds the 402, verifies, runs the route handler, and settles only if it answered below 400.
+- `src/x402.ts`: Shared x402 v2 protocol layer on the official `@x402/*` packages (rails from env, CAIP-2 networks, headers, facilitator client, live `/.well-known/x402`). Shared verbatim across the Suite; change behaviour in `payments.ts`.
 - `src/service.ts`: `validateScanRequest`, candidate ranking, savings and verdict logic, `scan()`.
 - `src/amadeus.ts, src/ridb.ts`: Live provider clients (Amadeus OAuth plus flight and hotel offers, RIDB facilities).
 - `src/fixtures.ts`: Deterministic fixture candidates, seeded from the posted booking.
 - `src/sign.ts`: Canonical-JSON HMAC-SHA256 `sign` and `verify`; dev-secret fallback.
-- `src/schemas.ts`: Bazaar `outputSchema` per paid route, copied into every 402 `accepts` entry.
+- `src/schemas.ts`: Input/output schema per paid route, published in the 402 as the Bazaar extension (`extensions.bazaar`).
 - `public/`: Files served by the app (index.html, openapi.json, `.well-known/x402`, favicon, og.svg). Not the Pages site.
 - `docs/`: GitHub Pages site (index.html, tutorial.md, api.md, agents.md, sitemap.xml, llms.txt). `.nojekyll` is set, so .md files are served raw and links need the `.md` suffix.
-- `examples/`: `agent-client.ts` (paid flow with x402-fetch and viem), `curl.md`, `mcp-tool.md`.
+- `examples/`: `agent-client.ts` (paid flow with `@x402/fetch` and viem), `curl.md`, `mcp-tool.md`.
 - `plugins/x402-rebooker, .claude-plugin/`: Claude Code plugin and marketplace manifest.
 - `skill.md, openapi.json, llms.txt, llms-full.txt`: Agent-facing docs. `llms-full.txt` is the README up to the growth footer.
 
@@ -40,8 +41,8 @@ There is no test suite. `npm run build` (`tsc`) is the only static check; run it
 
 ## Rules
 
-- The paywall settles payment before the route handler runs, so anything that rejects a request after the paywall (such as `validateScanRequest` in `POST /scan`) still takes the money. Validate before settlement when you touch this.
-- Base defaults to `base-sepolia` but Solana defaults to mainnet (`SOLANA_NETWORK` only flips on `devnet`). Keep README, `skill.md`, `docs/` and the manifest saying so.
+- The paywall settles payment only after the route handler answers below 400, so a request rejected by `validateScanRequest` (400) or a failed scan (500) is not charged. Keep the docs saying so.
+- Both rails default to testnets: Base Sepolia, and Solana follows `NETWORK` (Devnet with `base-sepolia`, mainnet with `base`). One facilitator (`FACILITATOR_URL`) settles both rails. Keep README, `skill.md`, `docs/` and the manifest saying so; `/.well-known/x402` is served with the live rails.
 - Reports are signed with `SIGNING_SECRET`; without it a public dev secret is used and signatures are forgeable.
 - Keep `README.md`, `skill.md`, `openapi.json`, `public/.well-known/x402` and `docs/` in step with `src/` when prices, routes, fields or networks change.
 - Do not create or edit anything under `.github/workflows/`.

@@ -2,7 +2,7 @@
 
 > x402-rebooker is a TypeScript Express service that compares a flight, hotel or campsite booking you hold against current inventory and returns a signed rebook-or-hold report, paid per scan in USDC over x402 on Base or Solana.
 
-A demo service: without Amadeus or RIDB keys every scan runs on deterministic fixtures and says so in the report. POST /scan costs $0.01 USDC; the Base rail defaults to base-sepolia and the Solana rail defaults to mainnet. Apache-2.0.
+A demo service: without Amadeus or RIDB keys every scan runs on deterministic fixtures and says so in the report. POST /scan costs $0.01 USDC over x402 v2, settled only when the scan succeeds; both rails default to testnets (Base Sepolia and Solana Devnet). Apache-2.0.
 
 ## Docs
 

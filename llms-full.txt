@@ -19,7 +19,7 @@ npm run dev          # http://localhost:4043
 
 The example `.env` points payments at the x402 Suite's public receive addresses, so it runs with no edits. Set `PAY_TO_ADDRESS` (Base) and `SOLANA_PAY_TO_ADDRESS` (Solana) to receive the fees yourself; the server logs a note while the defaults are in use.
 
-Call the paid route. Without an `X-PAYMENT` header you get the `402` challenge:
+Call the paid route. Without a `PAYMENT-SIGNATURE` header you get the `402` challenge (x402 v2: the `PaymentRequired` object in the `PAYMENT-REQUIRED` header and the body):
 
 ```bash
 curl -i -X POST http://localhost:4043/scan -H 'content-type: application/json' -d '{
@@ -41,14 +41,16 @@ PRIVATE_KEY=0x... npm run client
 
 ## Payment requirements
 
-Every `402` lists both rails at the same price (`x402Version: 1`, scheme `exact`, 60 second timeout). Read from `src/payments.ts`:
+The service speaks x402 v2. Every `402` carries the `PaymentRequired` object in the `PAYMENT-REQUIRED` header (base64) and as the body, and lists both rails at the same price (scheme `exact`, CAIP-2 network ids, `amount` in USDC atomic units, 60 second timeout). The route's input and output schema travel in `extensions.bazaar`. Pay by retrying with `PAYMENT-SIGNATURE`; a v1 `X-PAYMENT` header is refused with a 402 that says so. Read from `src/payments.ts` and `src/x402.ts`:
 
-| Rail | Network (default) | Asset | Facilitator (default) | Override |
-|---|---|---|---|---|
-| EVM | `base-sepolia` (testnet) | USDC `0x036C...CF7e` | `https://x402.org/facilitator` | `NETWORK=base`, `FACILITATOR_URL` |
-| Solana | `solana` (**mainnet**) | USDC `EPjF...Dt1v` | `https://facilitator.payai.network` | `SOLANA_NETWORK=devnet`, `SOLANA_FACILITATOR_URL` |
+| Rail | Network (default) | Asset | Override |
+|---|---|---|---|
+| EVM | `eip155:84532` (Base Sepolia) | USDC `0x036C...CF7e` | `NETWORK=base` (or `eip155:8453`) |
+| Solana | follows `NETWORK`: `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (Devnet) with Base Sepolia, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (mainnet) with Base | USDC `4zMM...ncDU` (Devnet), `EPjF...Dt1v` (mainnet) | `SOLANA_NETWORK=devnet` or `mainnet-beta` |
 
-`POST /scan` costs $0.01 (10000 atomic USDC). The Solana rail defaults to mainnet while the Base rail defaults to a testnet, and the bundled `.env.example` repeats that (`SOLANA_NETWORK=mainnet-beta`), so set `SOLANA_NETWORK=devnet` for a test-only setup. Solana buyers need no SOL: the facilitator's fee payer sponsors the network fee. A rail whose `payTo` address is missing or malformed is dropped from `accepts` with a startup warning and the other rail keeps working.
+`POST /scan` costs $0.01 (10000 atomic USDC). Both rails default to testnets. One facilitator, `FACILITATOR_URL`, settles both rails: `https://x402.org/facilitator` when both are testnets, `https://facilitator.payai.network` otherwise (free, no key). Solana buyers need no SOL: the facilitator's fee payer, read from its `/supported` list, pays the network fee. A rail whose `payTo` address is missing or malformed, or that the facilitator cannot settle, is dropped from `accepts` with a startup warning and the other rail keeps working.
+
+The payment settles only after the scan answers below 400, so a malformed body (400) or a failed scan (500) is not charged. If settlement itself fails you get a 402 instead of the report.
 
 ## API
 
@@ -85,7 +87,7 @@ The 200 body is `{ report, payment }`. `report` is `{ payload, signature, algori
 }
 ```
 
-`payment` is the settlement receipt (`rail`, `network`, `facilitator`, `transaction`, `payer`), also sent base64-encoded in `X-PAYMENT-RESPONSE`. `rebookSteps` always lists "book the replacement first" before "cancel the old booking".
+`payment` describes the payment (`rail`, `network`, `facilitator`, `payer`, `amount`). Its `transaction` is `null` because the payment settles after the report is built; the settlement transaction is in the `PAYMENT-RESPONSE` header (the facilitator's x402 v2 `SettleResponse`). `rebookSteps` always lists "book the replacement first" before "cancel the old booking".
 
 ## Configuration
 
@@ -93,8 +95,9 @@ The 200 body is `{ report, payment }`. `report` is `{ payload, signature, algori
 |---|---|---|
 | `PORT` | `4043` | Listen port |
 | `PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS` | Suite public addresses | Where fees are paid |
-| `NETWORK`, `FACILITATOR_URL` | `base-sepolia`, x402.org | EVM rail |
-| `SOLANA_NETWORK`, `SOLANA_FACILITATOR_URL`, `SOLANA_FEE_PAYER` | `solana`, PayAI, facilitator sponsor | Solana rail |
+| `NETWORK` | `base-sepolia` | EVM rail network (`base` for mainnet; CAIP-2 ids also accepted) |
+| `SOLANA_NETWORK` | follows `NETWORK` (Devnet with `base-sepolia`) | Solana rail network |
+| `FACILITATOR_URL` | x402.org on testnets, PayAI on mainnet | Facilitator that verifies and settles both rails |
 | `PUBLIC_BASE_URL` | request host | Base of the `resource` URL in the 402 |
 | `SIGNING_SECRET` | built-in dev secret | HMAC key for reports |
 | `AMADEUS_CLIENT_ID`, `AMADEUS_CLIENT_SECRET`, `AMADEUS_BASE_URL` | unset, test sandbox | Flights and hotels |
@@ -108,7 +111,7 @@ An Express service with one paid route, `POST /scan`. You post a booking you hol
 
 ### How much does a scan cost and what do I pay with?
 
-$0.01 in USDC. The client chooses Base (default network `base-sepolia`, switch with `NETWORK=base`) or Solana (default network `solana` mainnet, switch with `SOLANA_NETWORK=devnet`). Facilitators default to x402.org for Base and PayAI for Solana.
+$0.01 in USDC. The client chooses Base (default Base Sepolia, `eip155:84532`; switch with `NETWORK=base`) or Solana (follows Base: Devnet by default, mainnet with `NETWORK=base`). One facilitator settles both: x402.org on testnets, PayAI on mainnet.
 
 ### Is the inventory real?
 
@@ -120,7 +123,7 @@ The report is canonical JSON signed with HMAC-SHA256 using `SIGNING_SECRET`. Onl
 
 ### What happens if my request body is invalid?
 
-Validation currently runs after the payment settles (the paywall middleware settles before the route handler runs), so a malformed body is charged and then answered with `400`. Check your fields against the table above before paying. This is a known defect (`src/server.ts` line 35, `src/payments.ts` line 324).
+You get a `400` naming the bad field, and you are not charged: the paywall verifies the payment, runs the route, and settles only if the route answered below 400.
 
 ### Does it book or cancel anything for me?
 

@@ -2,47 +2,58 @@
 
 Base URL: your deployment (default `http://localhost:4043`). Machine-readable: [`openapi.json`](https://github.com/nirholas/x402-rebooker/blob/main/openapi.json) · [`/.well-known/x402`](https://github.com/nirholas/x402-rebooker/blob/main/public/.well-known/x402).
 
-All paid routes follow x402: unpaid request → `402` + `PaymentRequirements`; request with a valid `X-PAYMENT` header → `200` + artifact + `X-PAYMENT-RESPONSE`.
+All paid routes follow x402 v2: unpaid request → `402` + `PaymentRequired` (in the `PAYMENT-REQUIRED` header and the body); request with a valid `PAYMENT-SIGNATURE` header → the route runs → `200` + artifact + `PAYMENT-RESPONSE`, settled only if the route answered below 400.
 
 ## Payment rails
 
-Every paid route is **dual rail** — the 402 body's `accepts[]` holds one entry per rail at the same price, and the server settles whichever one your `X-PAYMENT` payload names in its `network` field.
+Every paid route is **dual rail** — the 402's `accepts[]` holds one entry per rail at the same price, and the server settles whichever one your `PAYMENT-SIGNATURE` payload names in `accepted.network`.
 
-| Rail | `network` | Asset | payTo | Facilitator |
-|---|---|---|---|---|
-| EVM | `base-sepolia` (default), `base` | USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` | `https://x402.org/facilitator` |
-| Solana | `solana` (default), `solana-devnet` | USDC `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` | `https://facilitator.payai.network` |
+| Rail | `network` (CAIP-2) | Asset | payTo |
+|---|---|---|---|
+| EVM | `eip155:84532` Base Sepolia (default), `eip155:8453` Base | USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (Base: `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`) | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
+| Solana | `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` Devnet (default), `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` mainnet | USDC `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` (mainnet: `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`) | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
 
-The Solana entry carries `extra.feePayer` — the facilitator account that sponsors the SOL network fee, so payers need only USDC.
+Both rails default to testnets; the Solana rail follows `NETWORK` (Devnet with Base Sepolia, mainnet with Base). One facilitator settles both rails: `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet; `FACILITATOR_URL` overrides it. The Solana entry carries `extra.feePayer`, the facilitator's account that pays the SOL network fee, read from its `/supported` list, so payers need only USDC.
 
-**402 body**
+**402** — the same object is sent base64-encoded in the `PAYMENT-REQUIRED` header and as the body:
 
 ```json
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": { "url": "https://host/scan", "description": "…",
+                "mimeType": "application/json", "serviceName": "x402-rebooker" },
   "accepts": [
-    { "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "10000",
-      "resource": "https://host/scan", "description": "…", "mimeType": "application/json",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxTimeoutSeconds": 60,
+    { "scheme": "exact", "network": "eip155:84532", "amount": "10000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxTimeoutSeconds": 60,
       "extra": { "name": "USDC", "version": "2" } },
-    { "scheme": "exact", "network": "solana", "maxAmountRequired": "10000",
-      "resource": "https://host/scan", "description": "…", "mimeType": "application/json",
+    { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "10000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxTimeoutSeconds": 60,
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "extra": { "name": "USD Coin", "decimals": 6, "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" } }
-  ]
+      "extra": { "feePayer": "<the facilitator's fee payer>" } }
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
 
-**`X-PAYMENT-RESPONSE`** (on every paid `200`) is base64 JSON, also echoed in the body as `payment`:
+`extensions.bazaar` carries the route's input and output schema, generated from `openapi.json`.
+
+**`PAYMENT-RESPONSE`** (on every paid `200`) is the facilitator's base64 x402 v2 `SettleResponse`:
 
 ```json
-{ "success": true, "rail": "solana", "network": "solana",
-  "facilitator": "https://facilitator.payai.network",
-  "transaction": "5xY…", "payer": "7hF…", "amount": "10000", "asset": "USDC" }
+{ "success": true, "transaction": "0x…", "network": "eip155:84532", "payer": "0x…" }
 ```
+
+The body's `payment` field is the server's view of the same payment. Its `transaction` is `null`, because the payment settles after the scan succeeds and the body is built:
+
+```json
+{ "success": true, "rail": "evm", "network": "eip155:84532",
+  "facilitator": "https://x402.org/facilitator",
+  "transaction": null, "payer": "0x…", "amount": "10000", "asset": "USDC" }
+```
+
+A request that fails (4xx, 5xx) is not settled, so it is not charged.
 
 ---
 
@@ -115,9 +126,9 @@ Scan current inventory against a booking you already hold.
     },
     "signature": "hex", "algorithm": "HMAC-SHA256", "canonicalization": "sorted-json"
   },
-  "payment": { "success": true, "rail": "solana", "network": "solana",
-               "facilitator": "https://facilitator.payai.network",
-               "transaction": "5xY…", "amount": "10000", "asset": "USDC" }
+  "payment": { "success": true, "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+               "facilitator": "https://x402.org/facilitator",
+               "transaction": null, "payer": "7hF…", "amount": "10000", "asset": "USDC" }
 }
 ```
 
@@ -181,7 +192,8 @@ Body: `{"payload": …, "signature": "hex"}` → `{"valid": true|false}`. Works 
 
 ```json
 { "ok": true, "service": "x402-rebooker",
-  "rails": [{ "rail": "evm", "network": "base-sepolia" }, { "rail": "solana", "network": "solana" }],
+  "rails": [{ "rail": "evm", "network": "eip155:84532" },
+            { "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1" }],
   "live": { "amadeus": false, "ridb": false } }
 ```
 
@@ -193,7 +205,8 @@ Body: `{"payload": …, "signature": "hex"}` → `{"valid": true|false}`. Works 
 
 | Status | Meaning |
 |---|---|
-| 400 | Invalid body — names the missing field and includes a worked example |
-| 402 | Payment required, or the payment failed verification/settlement. Body carries the dual-rail `accepts[]` and an `error` reason |
+| 400 | Invalid body — names the missing field and includes a worked example. Not charged: the payment settles only after a successful scan |
+| 402 | Payment required, or the payment failed verification/settlement. Carries the dual-rail `accepts[]` (header `PAYMENT-REQUIRED` and body) and an `error` reason; nothing was charged |
 | 500 | `scan_failed`, or `no_payment_rail` when neither rail is configured |
-| 502 | `facilitator_unreachable` / `settlement_error` — the rail's facilitator failed; nothing was charged |
+| 502 | `facilitator_unreachable`: the facilitator could not verify the payment; nothing was charged |
+| 503 | `facilitator_unavailable`: the facilitator's `/supported` list could not be read, so no 402 could be built |

@@ -74,18 +74,20 @@
   </table></div>
 
   <h2>Paying for a call</h2>
-  <p class="lead">An unpaid request answers <code>402</code> with a dual-rail challenge — USDC on
-  Base and USDC on Solana. Each <code>accepts</code> entry carries an
-  <code>outputSchema</code> describing exactly how to build the request and what the 200 body
-  will contain, so an agent can call the route correctly on its first paid attempt.</p>
-<pre><code>import { wrapFetchWithPayment } from "x402-fetch";
+  <p class="lead">An unpaid request answers <code>402</code> with an x402 v2 dual-rail challenge in the
+  <code>PAYMENT-REQUIRED</code> header — USDC on Base and USDC on Solana. Its
+  <code>extensions.bazaar</code> entry describes exactly how to build the request and what the 200 body
+  will contain, so an agent can call the route correctly on its first paid attempt. The payment
+  settles only if the check succeeds.</p>
+<pre><code>import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
 
-const pay = wrapFetchWithPayment(fetch, wallet);
+const pay = wrapFetchWithPayment(fetch, new x402Client().register("eip155:*", new ExactEvmScheme(account)));
 const res = await pay("http://localhost:4043/scan");
 const data = await res.json();</code></pre>
 
   <footer>
-    Free: GET /sources, POST /verify, GET /healthz, GET /.well-known/x402. Payments verify and settle through an x402 facilitator;
+    Free: GET /sources, POST /verify, GET /healthz, GET /.well-known/x402. Payments verify and settle through one x402 facilitator for both rails;
     this page is a static landing card served from <code>public/</code>.
   </footer>
 </main>

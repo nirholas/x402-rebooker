@@ -1,5 +1,5 @@
 {
-  "x402Version": 1,
+  "x402Version": 2,
   "name": "x402-rebooker",
   "description": "The cancel-worse-book-better move, automated — scans real inventory (Amadeus/RIDB) against your current booking and returns an actionable improvement report",
   "homepage": "https://nirholas.github.io/x402-rebooker/",
@@ -8,22 +8,21 @@
   "skill": "/skill.md",
   "payment": {
     "note": "Pay in USDC on Base or Solana — your client picks the rail. Every 402 challenge lists both.",
+    "facilitator": "https://x402.org/facilitator",
     "rails": [
       {
         "scheme": "exact",
-        "network": "base-sepolia",
+        "network": "eip155:84532",
         "asset": "USDC",
         "assetAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-        "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-        "facilitator": "https://x402.org/facilitator"
+        "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402"
       },
       {
         "scheme": "exact",
-        "network": "solana",
+        "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
         "asset": "USDC",
-        "assetAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-        "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-        "facilitator": "https://facilitator.payai.network"
+        "assetAddress": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW"
       }
     ]
   },
@@ -33,32 +32,29 @@
       "description": "Scan live flight, hotel or campsite inventory against a booking you already hold. Returns a signed report: ranked candidates with improvements and tradeoffs, savings net of your cancellation fee, and ordered rebook steps. Verdict is 'hold' when nothing clears your threshold.",
       "price": "$0.01",
       "networks": [
-        "base-sepolia",
-        "solana"
+        "eip155:84532",
+        "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
       ],
       "asset": "USDC",
       "accepts": [
         {
           "scheme": "exact",
-          "network": "base-sepolia",
+          "network": "eip155:84532",
           "asset": "USDC",
           "assetAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
           "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-          "facilitator": "https://x402.org/facilitator",
-          "maxAmountRequired": "10000"
+          "amount": "10000"
         },
         {
           "scheme": "exact",
-          "network": "solana",
+          "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
           "asset": "USDC",
-          "assetAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "assetAddress": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
           "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-          "facilitator": "https://facilitator.payai.network",
-          "maxAmountRequired": "10000",
+          "amount": "10000",
           "extra": {
             "name": "USD Coin",
-            "decimals": 6,
-            "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4"
+            "decimals": 6
           }
         }
       ],
@@ -240,7 +236,7 @@
               "object",
               "null"
             ],
-            "description": "Settlement receipt for this call — same content as X-PAYMENT-RESPONSE."
+            "description": "The payment for this call (rail, network, payer, amount). The settlement transaction is in the PAYMENT-RESPONSE header."
           }
         }
       }

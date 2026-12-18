@@ -50,10 +50,9 @@ The startup banner lists both payment rails and which inventory providers are li
 
 ```
   Payment rails (client picks one):
-    evm     base-sepolia   USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
-            facilitator: https://x402.org/facilitator
-    solana  solana         USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
-            facilitator: https://facilitator.payai.network
+    evm     eip155:84532                             USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
+    solana  solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1  USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+  facilitator: https://x402.org/facilitator (both rails)
   Inventory sources:
     amadeus (flights, hotels) fixture — set AMADEUS_CLIENT_ID/SECRET
     ridb    (campsites)       fixture — set RIDB_API_KEY
@@ -73,21 +72,21 @@ curl -si -X POST http://localhost:4043/scan \
   -d '{"domain":"flight","current":{"origin":"JFK","destination":"LAX","departureDate":"2026-09-14","pricePaidUsd":412},"cancellationFeeUsd":75,"minSavingsUsd":25}'
 ```
 
-You get `HTTP/1.1 402 Payment Required` and a JSON body whose `accepts[]` array holds **two** x402 `PaymentRequirements` — one per rail, same price:
+You get `HTTP/1.1 402 Payment Required` with the x402 v2 `PaymentRequired` object in the `PAYMENT-REQUIRED` header (base64) and as the JSON body. Its `accepts[]` array holds **two** `PaymentRequirements`, one per rail, same price:
 
 ```bash
 curl -s -X POST http://localhost:4043/scan \
   -H 'content-type: application/json' \
   -d '{"domain":"flight","current":{"origin":"JFK","destination":"LAX","departureDate":"2026-09-14","pricePaidUsd":412}}' \
-  | jq '.accepts[] | {network, payTo, asset, maxAmountRequired}'
+  | jq '.accepts[] | {network, payTo, asset, amount}'
 ```
 
 ```json
-{ "network": "base-sepolia", "payTo": "0x4025…2402", "asset": "0x036C…CF7e", "maxAmountRequired": "10000" }
-{ "network": "solana",       "payTo": "Wwwu…T3WwW", "asset": "EPjF…TDt1v", "maxAmountRequired": "10000" }
+{ "network": "eip155:84532", "payTo": "0x4025…2402", "asset": "0x036C…CF7e", "amount": "10000" }
+{ "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "payTo": "Wwwu…T3WwW", "asset": "4zMM…ncDU", "amount": "10000" }
 ```
 
-`maxAmountRequired` is USDC base units (6 decimals), so `"10000"` = $0.01. Nothing was charged; this is the price quote.
+Networks are CAIP-2 ids: `eip155:84532` is Base Sepolia and `solana:EtWTRABZ…` is Solana Devnet. Both rails default to testnets, and one facilitator settles both. `amount` is USDC atomic units (6 decimals), so `"10000"` = $0.01. Nothing was charged; this is the price quote. The route's input and output schema are in `extensions.bazaar`.
 
 ## 5. A paid call
 
@@ -97,7 +96,7 @@ Fund a wallet with Base Sepolia USDC from https://faucet.circle.com, then:
 PRIVATE_KEY=0xThatWalletsKey npm run client
 ```
 
-`examples/agent-client.ts` wraps `fetch` with `x402-fetch`, which intercepts the 402, picks the EVM entry from `accepts[]`, signs an EIP-3009 USDC transfer authorization for exactly $0.01, retries with the `X-PAYMENT` header, and hands you the 200. It runs a flight scan, a campsite scan, and verifies the signature on both.
+`examples/agent-client.ts` wraps `fetch` with the official x402 v2 client, `@x402/fetch`, which reads the `PAYMENT-REQUIRED` header, picks the EVM entry from `accepts[]`, signs an EIP-3009 USDC transfer authorization for exactly $0.01, retries with the `PAYMENT-SIGNATURE` header, and hands you the 200. The server verifies the payment, runs the scan, and settles only if the scan succeeded; the receipt is in the `PAYMENT-RESPONSE` header. A malformed body (400) is not charged. It runs a flight scan, a campsite scan, and verifies the signature on both.
 
 ## 6. Reading the report
 
@@ -162,32 +161,30 @@ The report is HMAC-signed over canonical JSON, so it stands as a record of what 
 
 ## 7. Paying on the Solana rail
 
-The second `accepts[]` entry is the Solana rail. Its `extra.feePayer` is the facilitator account that sponsors the SOL network fee, so a payer needs **only USDC** — no SOL for gas.
+The second `accepts[]` entry is the Solana rail (Devnet by default). Its `extra.feePayer` is the facilitator's account that pays the SOL network fee, so a payer needs **only USDC** — no SOL for gas.
 
-Build a fee-sponsored SPL `transferChecked` for `maxAmountRequired` to the base58 `payTo`, sign it, and send the base64 x402 envelope as `X-PAYMENT`. The payment modal's server helpers do the building and encoding:
+Register the official SVM scheme on the x402 client. It builds the SPL `transferChecked` for `amount` to the base58 `payTo`, signs it, and sends it as `PAYMENT-SIGNATURE`:
 
 ```ts
-import { prepareSolanaCheckout, encodeX402Payment } from "@three-ws/x402-payment-modal/server";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import { ExactSvmScheme } from "@x402/svm/exact/client";
+import { createKeyPairSignerFromBytes } from "@solana/kit";
+import { base58 } from "@scure/base";
 
-const res = await fetch(`${BASE}/scan`, { method: "POST", headers, body });   // → 402
-const accept = (await res.json()).accepts.find((a) => a.network.startsWith("solana"));
-
-const { tx_base64 } = await prepareSolanaCheckout({ accept, buyer: myPublicKey });
-const { x_payment } = encodeX402Payment({
-  accept, signedTxBase64: await wallet.signTransaction(tx_base64), resourceUrl: accept.resource,
-});
-const paid = await fetch(`${BASE}/scan`, { method: "POST", headers: { ...headers, "X-PAYMENT": x_payment }, body });
+const signer = await createKeyPairSignerFromBytes(base58.decode(process.env.SOLANA_PRIVATE_KEY!));
+const payFetch = wrapFetchWithPayment(fetch, new x402Client().register("solana:*", new ExactSvmScheme(signer)));
+const paid = await payFetch(`${BASE}/scan`, { method: "POST", headers, body });
 ```
 
-To test on devnet instead of mainnet, set `SOLANA_NETWORK=devnet`.
+Devnet USDC comes from https://faucet.circle.com (pick Solana Devnet).
 
 ## 8. Going live
 
 1. **Get the free keys.** `AMADEUS_CLIENT_ID` / `AMADEUS_CLIENT_SECRET` for flights and hotels, `RIDB_API_KEY` for campsites. `test.api.amadeus.com` is the free sandbox; set `AMADEUS_BASE_URL=https://api.amadeus.com` for production inventory.
-2. **EVM rail**: set `NETWORK=base` and point `FACILITATOR_URL` at a mainnet-capable facilitator (the default x402.org facilitator settles testnets).
-3. **Solana rail**: already mainnet by default (`SOLANA_NETWORK=mainnet-beta`, PayAI facilitator). Nothing to change.
+2. **Both rails**: set `NETWORK=base`. Base moves to mainnet (`eip155:8453`), Solana follows (`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`), and the default facilitator becomes PayAI's, which settles both. Set `FACILITATOR_URL` to use another one.
+3. Check `GET /.well-known/x402` or the startup banner: it lists the rails the facilitator actually settles.
 4. Set a strong `SIGNING_SECRET` and real receiving wallets for `PAY_TO_ADDRESS` / `SOLANA_PAY_TO_ADDRESS`.
 
 Want a single rail? Unset the other rail's `payTo`; it is dropped from `accepts` with a startup warning and the remaining rail keeps working.
 
-Prices stay in dollar strings (`$0.01`); the middleware converts to USDC base units per network, so both rails always quote the same price.
+Prices stay in dollar strings (`$0.01`); the middleware converts to USDC atomic units per network, so both rails always quote the same price.

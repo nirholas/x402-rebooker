@@ -2,7 +2,7 @@
 
 x402-rebooker is built for the polling case: an agent holding a user's itinerary checks it for a cent, and acts only when the answer changes. Discovery, payment, and verification all happen over plain HTTP with no accounts.
 
-**Pay in USDC on Base or Solana — your client picks the rail.** Every 402 challenge carries both requirements at the same price; send `X-PAYMENT` for whichever wallet you hold.
+**Pay in USDC on Base or Solana — your client picks the rail.** Every 402 challenge carries both requirements at the same price; send `PAYMENT-SIGNATURE` for whichever wallet you hold.
 
 ## Discovery
 
@@ -17,24 +17,33 @@ Also call **`GET /sources`** (free) to learn whether a given deployment can reac
 
 ### Protocol version
 
-This service speaks **x402 v1**: the challenge body is `{ x402Version: 1, error, accepts[] }`, and
-every entry in `accepts` carries `outputSchema.input` / `outputSchema.output`, so you can build a
+This service speaks **x402 v2**: the 402 carries `{ x402Version: 2, error, resource, accepts[], extensions }`
+base64-encoded in the `PAYMENT-REQUIRED` header and repeated as the JSON body. Networks are CAIP-2 ids
+(`eip155:84532`, `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`), prices are in `amount` (USDC atomic
+units), and the route's input and output schema travel in `extensions.bazaar`, so you can build a
 valid request and know the response shape before you spend anything.
 
-x402 **v2** — CAIP-2 network identifiers and `extensions.bazaar.schema` — is a planned upgrade for
-[agentcash](https://x402scan.com/discovery/spec) compatibility. It changes the shape of the
-challenge, so it will arrive as a deliberate version bump rather than silently; until then, pin an
-x402 v1 client such as `x402-fetch`.
+v1 clients (`x402-fetch` 1.x) send an `X-PAYMENT` header; this server answers it with a 402 asking
+for `PAYMENT-SIGNATURE`. Use a v2 client such as `@x402/fetch`.
 
 ## Paying
 
-Any x402-compatible client works. With `x402-fetch`:
+Any x402 v2 client works. With the official `@x402/fetch`:
 
 ```ts
-import { wrapFetchWithPayment } from "x402-fetch";
+import { x402Client, wrapFetchWithPayment } from "@x402/fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
-const payFetch = wrapFetchWithPayment(fetch, privateKeyToAccount(process.env.PRIVATE_KEY));
+const client = new x402Client().register(
+  "eip155:*",
+  new ExactEvmScheme(privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`)),
+);
+// Refuse to sign anything above 0.10 USDC, whatever a server asks for.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) =>
+  BigInt(selectedRequirements.amount) > 100_000n ? { abort: true, reason: "over cap" } : undefined,
+);
+const payFetch = wrapFetchWithPayment(fetch, client);
 const res = await payFetch("https://rebooker.example/scan", {
   method: "POST",
   headers: { "content-type": "application/json" },
@@ -49,27 +58,24 @@ const { report } = await res.json();
 if (report.payload.verdict === "rebook") { /* act */ }
 ```
 
-The wrapper handles the 402 → sign → retry loop and enforces a max payment cap (default 0.10 USDC) so a misconfigured server can't drain the wallet. It selects the EVM entry from `accepts[]`.
+The wrapper handles the 402 → sign → retry loop and picks the `accepts[]` entry it has a signer for (here the EVM one). It has no spending cap of its own, so the `onBeforePaymentCreation` hook above caps each payment at 0.10 USDC before anything is signed and a misconfigured server can't drain the wallet. You pay only for scans that succeed: the server settles after the scan answers below 400, so a malformed body (400) is not charged.
 
 ### Solana rail
 
-Read the entry whose `network` starts with `solana`, build a fee-sponsored SPL `transferChecked` for `maxAmountRequired` to the base58 `payTo`, sign it, and send the base64 x402 envelope as `X-PAYMENT`. `extra.feePayer` sponsors the SOL network fee, so a USDC balance is sufficient — no SOL required.
+Register the official SVM scheme for `solana:*` on the same client. It builds an SPL `transferChecked` for `amount` to the base58 `payTo`, with the facilitator's `extra.feePayer` as the fee payer, so a USDC balance is sufficient — no SOL required.
 
 ```ts
-import { prepareSolanaCheckout, encodeX402Payment } from "@three-ws/x402-payment-modal/server";
+import { ExactSvmScheme } from "@x402/svm/exact/client";
+import { createKeyPairSignerFromBytes } from "@solana/kit";
+import { base58 } from "@scure/base";
 
-const res = await fetch(url, { method: "POST", headers, body });   // → 402
-const accept = (await res.json()).accepts.find((a) => a.network.startsWith("solana"));
-const { tx_base64 } = await prepareSolanaCheckout({ accept, buyer: myPublicKey });
-const { x_payment } = encodeX402Payment({
-  accept, signedTxBase64: await wallet.signTransaction(tx_base64), resourceUrl: accept.resource,
-});
-const paid = await fetch(url, { method: "POST", headers: { ...headers, "X-PAYMENT": x_payment }, body });
+const signer = await createKeyPairSignerFromBytes(base58.decode(process.env.SOLANA_PRIVATE_KEY!));
+client.register("solana:*", new ExactSvmScheme(signer));
 ```
 
 ### Reading the settlement receipt
 
-Every paid `200` carries `X-PAYMENT-RESPONSE`, base64 JSON: `{success, rail, network, facilitator, transaction, payer, amount, asset}` — also echoed in the body as `payment`. Use `rail` to record which chain your budget was drawn on.
+Every paid `200` carries `PAYMENT-RESPONSE`, a base64 x402 v2 `SettleResponse`: `{success, transaction, network, payer}` (decode it with `decodePaymentResponseHeader` from `@x402/core/http`). The body's `payment` field is the server's view of the same payment, `{success, rail, network, facilitator, transaction, payer, amount, asset}`; its `transaction` is `null` because the payment settles after the report is built. Use `rail` or `network` to record which chain your budget was drawn on.
 
 ## What you get back
 
